@@ -1,4 +1,5 @@
-import {api,lock} from './transport.mjs'
+import {identity as person,lock,issue,setOwnerPIN,prices} from './transport.mjs?v=2'
+const identityUser=person()
 import {analysis} from './analysis.mjs'
 import {plot} from './plot.mjs'
 import {dateTR} from './data.mjs'
@@ -10,8 +11,8 @@ const sq=(action,name,label,style='')=>'<button class="square '+style+'" title="
 const fmt=(n,d=2)=>n==null?'—':n.toLocaleString('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d})
 const pct=n=>(n>0?'+':n<0?'−':'')+'%'+fmt(Math.abs(n)),color=n=>n>0?'up':n<0?'down':'sub'
 const price=n=>fmt(n)+' ₺',date=s=>new Date(s+'T12:00:00').toLocaleDateString('tr-TR',{day:'numeric',month:'short',year:'numeric'})
-const load=(k,v)=>{try{return JSON.parse(localStorage.getItem('trader-v1-'+k))??v}catch{return v}}
-const save=(k,v)=>{try{localStorage.setItem('trader-v1-'+k,JSON.stringify(v))}catch{toast('Bu cihazda kaydedilemedi.')}}
+const load=(k,v)=>{try{return JSON.parse(localStorage.getItem('trader-v2-'+identityUser.id+'-'+k))??v}catch{return v}}
+const save=(k,v)=>{try{localStorage.setItem('trader-v2-'+identityUser.id+'-'+k,JSON.stringify(v))}catch{toast('Bu cihazda kaydedilemedi.')}}
 let toastId
 function toast(s){clearTimeout(toastId);$('#toast').textContent=s;toastId=setTimeout(()=>$('#toast').textContent='',4100)}
 function modal(title,body){dlg.innerHTML='<header class="between"><h2>'+title+'</h2>'+sq('close','x','Kapat')+'</header>'+body;icons();if(!dlg.open)dlg.showModal()}
@@ -64,10 +65,11 @@ function dashboard(){
  '<div class="chart"><canvas aria-label="Fiyat ve hacim grafiği"></canvas><div class="tip" hidden></div></div><div class="legend flex">'+btn('levels','<i style="color:var(--up)"></i>Destek',options.levels?'':'off')+btn('levels','<i style="color:var(--down)"></i>Direnç',options.levels?'':'off')+btn('volume',icon('chart-column',15)+'Hacim',options.volume?'':'off')+'</div></section>'+
  '<div class="levels">'+level('support','En yakın destek','up','move-up-right')+level('resist','En yakın direnç','down','move-down-right')+'</div><div class="mobile">'+summary(z)+'</div>'+technical(z)+'</div><aside class="stack">'+sidebar()+'<div class="wide">'+summary(z)+'</div></aside></div>'
 }
+let shown=42
 const tests={'Yükseliş eğiliminde':z=>z.trend==='Yükseliş','Desteğe yakın':z=>z.support[0]?.price>=z.p*.97,'Dirence yakın':z=>z.resist[0]?.price<=z.p*1.03,'Yüksek hacim':z=>z.volume>=1.5,'RSI 30 altında':z=>z.rsi!=null&&z.rsi<30,'50 günün üzerinde':z=>z.ma50&&z.p>z.ma50}
 function explore(){
  let all=Object.keys(a).filter(c=>c!=='XU100'&&a[c].day===a.XU100.day),list=all.filter(c=>[...filters].every(k=>tests[k](a[c]))).sort((c,d)=>a[d].change-a[c].change)
- return '<div class="stack"><section class="card pad"><div class="between"><h1>Hisse keşfet</h1>'+btn('clear','Filtreleri temizle','link')+'</div><div class="filters">'+Object.keys(tests).map(k=>btn('filter:'+k,(filters.has(k)?icon('check',16):'')+k,'btn '+(filters.has(k)?'sel':''))).join('')+'</div><p class="sub">'+all.length+' hisseden '+list.length+' sonuç · BIST 100 ile aynı tarihli kapanışlar. Yakınlık eşiği %3, yüksek hacim eşiği 1,5 kat.</p></section><div class="listgrid">'+list.map(c=>{let z=a[c];return btn('stock:'+c,'<div class="flex">'+identity(c)+spark(c)+'</div><div class="between"><b class="price">'+price(z.p)+'</b><b class="'+color(z.change)+'">'+pct(z.change)+'</b></div><div class="between sub"><span>'+z.trend+'</span><span>RSI '+fmt(z.rsi,1)+'</span></div>','card tile')}).join('')+'</div>'+(!list.length?'<div class="empty">Bu koşullara uyan hisse bulunamadı.</div>':'')+'</div>'
+ return '<div class="stack"><section class="card pad"><div class="between"><h1>Hisse keşfet</h1>'+btn('clear','Filtreleri temizle','link')+'</div><div class="filters">'+Object.keys(tests).map(k=>btn('filter:'+k,(filters.has(k)?icon('check',16):'')+k,'btn '+(filters.has(k)?'sel':''))).join('')+'</div><p class="sub">'+all.length+' hisseden '+list.length+' sonuç · BIST 100 ile aynı tarihli kapanışlar. Yakınlık eşiği %3, yüksek hacim eşiği 1,5 kat.</p></section><div class="listgrid">'+list.slice(0,shown).map(c=>{let z=a[c];return btn('stock:'+c,'<div class="flex">'+identity(c)+spark(c)+'</div><div class="between"><b class="price">'+price(z.p)+'</b><b class="'+color(z.change)+'">'+pct(z.change)+'</b></div><div class="between sub"><span>'+z.trend+'</span><span>RSI '+fmt(z.rsi,1)+'</span></div>','card tile')}).join('')+'</div>'+(list.length>shown?btn('more','Daha fazla göster'):'')+(!list.length?'<div class="empty">Bu koşullara uyan hisse bulunamadı.</div>':'')+'</div>'
 }
 function portfolio(){
  let sum=0,cost=0,missing=false,rows=Object.entries(hold).map(([c,h])=>{
@@ -104,33 +106,31 @@ function alarm(){
  $('#alarm').onsubmit=e=>{e.preventDefault();let p=Number($('#target').value.replace(',','.'));if(!Number.isFinite(p)||p<=0){$('#target').setCustomValidity('Geçerli bir fiyat girin.');return $('#target').reportValidity()}alerts.push({p,dir:$('#dir').value,c:current});save('alerts',alerts);dlg.close();render();toast('Alarm kaydedildi.')}
 }
 function settings(){
- modal('Ayarlar','<div class="stack">'+btn('theme',icon('sun-moon')+' Temayı değiştir')+btn('info',icon('info')+' Veri ve yöntem')+btn('pin',icon('key-round')+' Ortak PIN’i değiştir')+btn('exit',icon('log-out')+' Çıkış yap')+'</div>')
+ modal('Ayarlar','<div class="stack">'+btn('theme',icon('sun-moon')+' Temayı değiştir')+btn('info',icon('info')+' Veri ve yöntem')+(identityUser.admin?btn('invite',icon('user-plus')+' Kişi ekle')+btn('pin',icon('key-round')+' Yönetici PIN’ini değiştir'):'')+btn('exit',icon('log-out')+' Çıkış yap')+'</div>')
 }
-function changePIN(){
- modal('Ortak PIN’i değiştir','<form id="pinform" class="stack"><p class="sub">Kurulum kodunu yalnızca site sahibi kullanmalıdır. PIN değiştiğinde tüm cihazların oturumu kapanır.</p><label>Kurulum kodu<input type="password" inputmode="numeric" required id="admin"></label><label>Yeni PIN (6–12 rakam)<input id="newpin" type="password" inputmode="numeric" pattern="[0-9]{6,12}" required></label><label>Yeni PIN tekrarı<input id="again" type="password" inputmode="numeric" required></label><span class="error"></span><button class="btn primary">Kaydet</button></form>')
- $('#pinform').onsubmit=async e=>{e.preventDefault();if($('#newpin').value!==$('#again').value)return $('.error').textContent='PIN’ler eşleşmiyor.'
- let r=await post('setup',{admin:$('#admin').value,pin:$('#newpin').value});if(r?.ok)location.reload();else $('.error').textContent=r?.status===429?'Çok fazla deneme. 10 dakika sonra tekrar dene.':'Kod doğrulanamadı.'}
+function changePIN(person=false){
+ if(!identityUser.admin)return
+ modal(person?'Kişi ekle':'Yönetici PIN’i','<form id="pinform" class="stack"><p class="sub">'+(person?'Kişiye özel bir PIN belirle. Bağlantıyı ve PIN’i ayrı ilet. Oluşturduğun davet sonradan tek başına iptal edilemez.':'Yeni PIN yalnızca bu tarayıcıda geçerlidir.')+'</p><label>Yeni PIN (8–12 rakam)<input id="newpin" autocomplete="new-password" type="password" inputmode="numeric" pattern="[0-9]{8,12}" required></label><label>PIN tekrarı<input id="again" autocomplete="new-password" type="password" inputmode="numeric" required></label><span class="error"></span><button class="btn primary">'+(person?'Davet oluştur':'Kaydet')+'</button></form>')
+ $('#pinform').onsubmit=async e=>{
+  e.preventDefault()
+  const pin=$('#newpin').value
+  if(pin!==$('#again').value)return $('.error').textContent='PIN’ler eşleşmiyor.'
+  e.submitter.disabled=true
+  try{
+   if(!person){await setOwnerPIN(pin);dlg.close();toast('Yönetici PIN’i güncellendi.');return}
+   let link=await issue(pin)
+   modal('Davet hazır','<div class="stack"><p>Bu bağlantıyı yalnızca davet ettiğin kişiyle paylaş. PIN’i ayrı ilet.</p><textarea readonly rows="4" aria-label="Kişisel davet bağlantısı" style="width:100%;word-break:break-all"></textarea>'+btn('copy','Bağlantıyı kopyala','btn primary')+'<small>Bu pencereyi kapatmadan önce bağlantıyı kaydet.</small></div>')
+   $('textarea').value=link
+  }catch{if($('.error'))$('.error').textContent='Kaydedilemedi.';e.submitter.disabled=false}
+ }
 }
-async function post(path,obj){try{return await api('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)})}catch{return null}}
-async function fetchOne(c,force=false){
- if(!force&&a[c]?.day===dateTR())return true
- try{
-  let r=await api('/api/quote/'+c,{signal:AbortSignal.timeout(16500)})
-  if(r.status===401)return location.reload()
-  if(!r.ok)return false
-  let rows=await r.json()
-  if(!Array.isArray(rows)||rows.length<2||a[c]&&rows.at(-1)[0]<a[c].day)return false
-  data[c]=rows;a[c]=analysis(rows);return true
- }catch{return false}
-}
+async function fetchOne(c){return !!a[c]}
 async function refresh(manual=false){
  if(busy)return
  busy=true;render()
- let queue=[...new Set([current,'XU100',...watch,...Object.keys(hold),...alerts.map(x=>x.c),...(page==='explore'?Object.keys(data):[])])],fails=0
- await Promise.all(Array.from({length:3},async()=>{while(queue.length){let c=queue.shift();if(!await fetchOne(c,manual))fails++}}))
- busy=false;render()
- if(fails)toast(fails+' sembol yenilenemedi. Mevcut son kapanışlar korunuyor.')
- else if(manual)toast('Veriler kontrol edildi. Son kapanış '+date(a[current].day))
+ try{data=await prices();for(let [c,rows] of Object.entries(data))a[c]=analysis(rows);if(manual)toast('Son kapanış '+date(a[current].day))}
+ catch{toast('Yenileme başarısız. Önceki kapanışlar korunuyor.')}
+ finally{busy=false;render()}
 }
 function toggle(c){watch=watch.includes(c)?watch.filter(v=>v!==c):[...watch,c];save('watch',watch)}
 function manage(){modal('Takip listem','<div class="stack"><div>'+watch.map(c=>'<div class="lineitem">'+identity(c)+sq('unwatch:'+c,'trash-2',c+' çıkar')+'</div>').join('')+'</div>'+btn('addWatch','Hisse ekle','btn primary')+'</div>')}
@@ -144,13 +144,13 @@ document.addEventListener('click',async e=>{
  if(['stock','searchPick','addWatchPick','positionPick'].includes(act)){
   if(act==='addWatchPick'&&watch.includes(c)){toggle(c);dlg.close();render();return}
   if(!a[c]){b.disabled=true;b.innerHTML='Yükleniyor…';let ok=await fetchOne(c);if(turn!==ticket)return
-   if(!ok){dlg.close();render();return modal('Veri alınamadı','<p>'+c+' için günlük seri gelmedi. Daha sonra tekrar deneyebilirsin.</p>'+btn('stock:'+c,'Tekrar dene'))}}
+   if(!ok){dlg.close();render();return modal('Veri alınamadı','<p>'+c+' için günlük seri gelmedi. Bir sonraki güncellemeyi bekle.</p>'+btn('stock:'+c,'Tekrar dene'))}}
   dlg.close()
   if(act==='positionPick')return edit(c)
   if(act==='addWatchPick'){toggle(c);render();toast(c+' eklendi');return}
-  current=c;save('last',c);page='analysis';full=false;render();window.scrollTo(0,0);if(a[c].day!==dateTR())refresh();return
+  current=c;save('last',c);page='analysis';full=false;render();window.scrollTo(0,0);return
  }
- if(act==='page'||act==='home'){page=c||'analysis';window.scrollTo(0,0);if(page==='explore')refresh()}
+ if(act==='page'||act==='home'){page=c||'analysis';window.scrollTo(0,0);}
  if(act==='theme'){document.body.classList.toggle('dark');save('dark',document.body.classList.contains('dark'))}
  if(act==='period')period=+c
  if(act==='levels'||act==='volume')options[act]=!options[act]
@@ -158,8 +158,11 @@ document.addEventListener('click',async e=>{
  if(act==='full')full=!full
  if(act==='star')toggle(c)
  if(act==='settings')return settings()
+ if(act==='invite')return changePIN(true)
+ if(act==='copy'){try{await navigator.clipboard.writeText($('textarea').value);b.textContent='Kopyalandı'}catch{$('textarea').select();b.textContent='Seçilen bağlantıyı kopyala'}return}
  if(act==='pin')return changePIN()
  if(act==='exit'){lock();return}
+ if(act==='more')shown+=42
  if(act==='clear')filters.clear()
  if(act==='filter')filters.has(c)?filters.delete(c):filters.add(c)
  if(act==='edit')return edit(c)
@@ -172,7 +175,7 @@ document.addEventListener('click',async e=>{
  if(act==='delAlarm'){alerts.splice(+c,1);save('alerts',alerts);render()}
  if(act==='alerts'||act==='delAlarm')return modal('Fiyat alarmları','<div class="stack">'+(alerts.length?alerts.map((x,i)=>'<div class="lineitem"><button class="grow" data-act="stock:'+x.c+'"><b>'+x.c+' '+(x.dir==='above'?'≥':'≤')+' '+fmt(x.p)+'</b><small>'+(a[x.c]?date(a[x.c].day)+(triggered(x)?' · Koşul sağlandı':' · Bekliyor'):'Veri bekleniyor')+'</small></button>'+sq('delAlarm:'+i,'trash-2','Alarmı sil')+'</div>').join(''):'<p>Henüz alarm kurmadın.</p>')+btn('alarm',current+' için alarm kur','btn primary')+'</div>')
  if(act==='details')return modal('Destek ve direnç', '<p class="sub">Son 120 seansta kümelenen dönüş noktaları ve dönem uçları. Bunlar yaklaşık seviyelerdir.</p>'+['resist','support'].map((k,i)=>z[k].slice(0,3).map((v,j)=>'<div class="metric"><b class="'+(i?'up':'down')+'">'+(i?'Destek ':'Direnç ')+(j+1)+'</b><b>'+price(v.price)+'</b><small>'+v.touches+' seans · Kapanışa göre '+pct((v.price/z.p-1)*100)+'</small></div>').join('')).join(''))
- if(act==='info')return modal('Veri ve yöntem','<div class="data"><h3>Gün sonu verisi</h3><p>Yahoo Finance günlük fiyatları kullanılır. Bugünkü seans Türkiye saatiyle 19.00’dan önce dahil edilmez. Kaynak gecikebilir. Her zaman kapanış tarihini kontrol et.</p><h3>Hisse kapsamı</h3><p>İş Yatırım listesindeki '+(Object.keys(names).length-1)+' kod aranabilir. Keşfet ekranı başlangıç listesini ve bu oturumda açtığın hisseleri tarar. Her kod için veri gelmeyebilir.</p><h3>Destek ve direnç</h3><p>Son kapanıştan önceki 120 seansta iki yandaki ikişer güne göre yerel tepe ve dipler bulunur. Birbirine yakın seviyeler, 14 günlük ortalama gerçek aralığın %40’ı veya fiyatın %0,4’ünden büyük olanıyla gruplanır. Dönem uçları da eklenir.</p><h3>Trend ve grafik</h3><p>Kapanış, 20 ve 50 günlük ortalamalar sırasıyla büyükten küçüğe ise yükseliş, tersi düşüş, diğer durumlar yatay kabul edilir. 1H bir hafta, 1A bir ay, 1Y bir yıldır. Grafik aralığı göstergeleri değiştirmez.</p><h3>Sınırlamalar</h3><p>Şirket işlemleri ve veri eksikleri sonuçları etkileyebilir. Fiyat getirileri temettü içermez. Alarmlar site açıkken yenilemede kontrol edilir. Geçmiş hareketler geleceği garanti etmez.</p></div>')
+ if(act==='info')return modal('Veri ve yöntem','<div class="data"><h3>Gün sonu verisi</h3><p>Yahoo Finance günlük fiyatları kullanılır. Bugünkü seans Türkiye saatiyle 19.00’dan önce dahil edilmez. Kaynak gecikebilir. Her zaman kapanış tarihini kontrol et.</p><h3>Hisse kapsamı</h3><p>İş Yatırım listesindeki '+(Object.keys(names).length-1)+' kod aranabilir. Keşfet ekranı son veri dosyasındaki aynı tarihli hisseleri tarar. Her kod için veri gelmeyebilir.</p><h3>Destek ve direnç</h3><p>Son kapanıştan önceki 120 seansta iki yandaki ikişer güne göre yerel tepe ve dipler bulunur. Birbirine yakın seviyeler, 14 günlük ortalama gerçek aralığın %40’ı veya fiyatın %0,4’ünden büyük olanıyla gruplanır. Dönem uçları da eklenir.</p><h3>Trend ve grafik</h3><p>Kapanış, 20 ve 50 günlük ortalamalar sırasıyla büyükten küçüğe ise yükseliş, tersi düşüş, diğer durumlar yatay kabul edilir. 1H bir hafta, 1A bir ay, 1Y bir yıldır. Grafik aralığı göstergeleri değiştirmez.</p><h3>Sınırlamalar</h3><p>Şirket işlemleri ve veri eksikleri sonuçları etkileyebilir. Fiyat getirileri temettü içermez. Alarmlar site açıkken yenilemede kontrol edilir. Geçmiş hareketler geleceği garanti etmez.</p></div>')
  render()
 })
 window.addEventListener('keydown',e=>{if(!dlg.open&&e.key==='/'){e.preventDefault();search('search')}else if(e.key==='Escape'&&full&&!dlg.open){full=false;render()}})
@@ -180,11 +183,11 @@ window.addEventListener('resize',chart)
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&a[current]&&a[current].day!==dateTR())refresh()})
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 async function start(){
- let r=await api('/bootstrap.json');if(r.status===401)return lock()
- let initial=await r.json();names=initial.names;logos=initial.logos;data=initial.data
+ const pair=await Promise.all([fetch('./symbols.json').then(r=>r.json()),prices()])
+ names=pair[0];data=pair[1];logos=['YKBNK', 'THYAO', 'KCHOL', 'TUPRS', 'EREGL', 'SAHOL', 'ISCTR', 'AKBNK', 'TCELL', 'ASELS', 'FROTO', 'SISE', 'BIMAS', 'GARAN', 'PGSUS']
  for(let [c,rows] of Object.entries(data))a[c]=analysis(rows)
  if(!a[current]){let old=current;current='THYAO';if(names[old]&&await fetchOne(old))current=old}
  render();document.fonts.ready.then(chart)
- if([current,'XU100',...watch,...Object.keys(hold),...alerts.map(x=>x.c)].some(c=>a[c]?.day!==dateTR()))refresh()
+
 }
 start().catch(e=>{console.error(e);app.innerHTML='<main class="empty"><p>Veriler yüklenemedi.</p><button class="btn" data-act="reload">Yeniden dene</button></main>'})
