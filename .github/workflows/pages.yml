@@ -1,0 +1,47 @@
+name: Trader Pages
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '35 16 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: 'Gün sonu fiyatlarını güncelle'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: trader-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Gün sonu fiyatlarını güncelle
+        if: github.event_name == 'schedule' || inputs.refresh == true
+        run: node daily.mjs download
+      - name: Yayın klasörü oluştur
+        run: |
+          mkdir site
+          cp index.html *.js *.mjs *.css *.woff2 *.png *.svg *-LICENSE.txt symbols.json market.json access.json site/
+          rm site/daily.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
